@@ -25,13 +25,20 @@ func avg(values []sqlite.Sample) float64 {
 }
 
 const (
-	maxCols = 6
+	maxCols         = 6
+	intervalMinutes = 15
 )
 
+type MetricRow struct {
+	Intervals []string
+	Overall   string
+}
+
 type Row struct {
-	Date string
-	Info string
-	Data [][maxCols]string
+	Date    string
+	Info    string
+	Headers []string
+	Data    []MetricRow
 }
 
 func GenerateData(
@@ -69,7 +76,8 @@ func GenerateData(
 		}
 	}
 
-	for i := 0; i < len(markers); i += 2 {
+	// Read complete marker pairs newest first, keeping each begin before its end.
+	for i := len(markers) - 2; i >= 0; i -= 2 {
 		b := markers[i]
 		e := markers[i+1]
 
@@ -79,17 +87,24 @@ func GenerateData(
 		dt := t1.Sub(t0)
 
 		row := Row{
-			Info: fmt.Sprint(t0, dt),
+			Info: fmt.Sprintf("%s · %dm %02ds", t0.Format("Jan 2, 2006 · 3:04 PM"), int(dt/time.Minute), int(dt/time.Second)%60),
 			Date: t0.Format("2006-01-02"),
 		}
 
-		if err := computeIntervals(orm, &row, t0, t1, 2, paceMetric); err != nil {
+		paceDecimals := 2
+		if ref == "bike" {
+			paceDecimals = 1
+		}
+		if err := computeIntervals(orm, &row, t0, t1, paceDecimals, paceMetric); err != nil {
 			return nil, errors.Wrap(err, "compute interval")
 		}
 		if err := computeIntervals(orm, &row, t0, t1, 1, "heartrate"); err != nil {
 			return nil, errors.Wrap(err, "compute interval")
 		}
 
+		for j := range row.Data[0].Intervals {
+			row.Headers = append(row.Headers, fmt.Sprintf("%d–%d", j*intervalMinutes, (j+1)*intervalMinutes))
+		}
 		result = append(result, row)
 	}
 
@@ -104,38 +119,40 @@ func computeIntervals(
 	decimalPlaces int,
 	metricName string,
 ) error {
-	var cols [6]string
+	var values []sqlite.Sample
+	tx := orm.Where(
+		"series_id = ? and timestamp >= ? and timestamp < ?",
+		sqlite.HashedID(metricName), t0.UnixMilli(), t1.UnixMilli(),
+	).Order("timestamp asc").Find(&values)
+	if tx.Error != nil {
+		return errors.Wrap(tx.Error, "find")
+	}
 
-	interval := 15 * time.Minute
-	for i := 0; i < maxCols; i++ {
-		ti := t0.Add(interval * time.Duration(i))
-		tn := t0.Add(interval * time.Duration(i+1))
+	row.Data = append(row.Data, summarize(values, t0, t1, decimalPlaces))
+	return nil
+}
 
-		if tn.After(t1) {
-			tn = t1
+// summarize expects all samples in [t0, t1), ordered by timestamp.
+func summarize(values []sqlite.Sample, t0, t1 time.Time, decimalPlaces int) MetricRow {
+	format := func(samples []sqlite.Sample) string {
+		if len(samples) == 0 {
+			return "—"
 		}
+		return fmt.Sprintf("%.*f", decimalPlaces, avg(samples))
+	}
 
-		sID := sqlite.HashedID(metricName)
-
-		var values []sqlite.Sample
-		tx := orm.Where(
-			"series_id = ? and timestamp >= ? and timestamp < ?",
-			sID,
-			ti.UnixMilli(),
-			tn.UnixMilli(),
-		).Find(&values)
-		if tx.Error != nil {
-			return errors.Wrap(tx.Error, "find")
+	metric := MetricRow{Overall: format(values)}
+	for i := 0; i < maxCols && t0.Before(t1); i++ {
+		end := t0.Add(time.Duration(i+1) * intervalMinutes * time.Minute)
+		n := 0
+		for n < len(values) && values[n].Timestamp < end.UnixMilli() {
+			n++
 		}
-
-		cols[i] = fmt.Sprintf("%.*f", decimalPlaces, avg(values))
-
-		if tn.Equal(t1) {
+		metric.Intervals = append(metric.Intervals, format(values[:n]))
+		values = values[n:]
+		if !end.Before(t1) {
 			break
 		}
 	}
-
-	row.Data = append(row.Data, cols)
-
-	return nil
+	return metric
 }
