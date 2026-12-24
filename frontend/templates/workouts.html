@@ -1,22 +1,46 @@
 {{ template "header" . }}
 
-{{ $ref := .Ref }}
+<style>
+    .workouts { max-width: 56rem; margin: 2rem auto; padding: 0 1rem; }
+    .workouts h2 { font-size: 1rem; margin: 2rem 0 .75rem; }
+    .workouts a { color: #185b86; text-underline-offset: .2em; }
+    .workout-scroll { overflow-x: auto; }
+    .workouts table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    .workouts th, .workouts td {
+        padding: .65rem .85rem;
+        border-bottom: 1px solid #dee5eb;
+        text-align: right;
+        white-space: nowrap;
+    }
+    .workouts th { color: #465568; font-size: .875rem; font-weight: normal; }
+    .workouts th:first-child { text-align: left; min-width: 7rem; padding-left: 0; }
+    .workouts tr > :nth-child(2) { background: #edf5fa; color: #143e59; font-weight: bold; }
+</style>
 
-<div style="margin: 50px;">
-    <table class="pure-table pure-table-bordered">
-        {{range .Data}}
-        <tr>
-            <td colspan="6"><a href="/z2/pages/data-{{$ref}}.html?date={{.Date}}">{{.Info}}</a></td>
-        </tr>
-        {{range .Data}}
-        <tr>
-            {{range .}}
-            <td>{{.}}</td>
-            {{end}}
-        </tr>
-        {{end}}
-        {{end}}
-    </table>
-</div>
+<main class="workouts">
+    {{range .Data}}
+    <h2><a href="/z2/pages/data-{{$.Ref}}.html?date={{.Date}}">{{.Info}}</a></h2>
+    <div class="workout-scroll">
+        <table aria-label="{{.Info}}">
+            <thead>
+                <tr>
+                    <th scope="col">Metric</th>
+                    <th scope="col">Overall</th>
+                    {{range .Headers}}<th scope="col">{{.}} min</th>{{end}}
+                </tr>
+            </thead>
+            <tbody>
+                {{range $i, $metric := .Data}}
+                <tr>
+                    <th scope="row">{{if $i}}HR (bpm){{else if eq $.Ref "rower"}}Power (W){{else}}Speed (km/h){{end}}</th>
+                    <td>{{.Overall}}</td>
+                    {{range .Intervals}}<td>{{.}}</td>{{end}}
+                </tr>
+                {{end}}
+            </tbody>
+        </table>
+    </div>
+    {{end}}
+</main>
 
 {{ template "footer" . }}
